@@ -5,6 +5,8 @@
 from delta.tables import DeltaTable
 
 from pyspark.sql.functions import col, to_timestamp
+from pyspark.sql import Window
+from pyspark.sql.functions import count, col
 
 # 1. Create an initial target table
 target_data = [
@@ -46,6 +48,29 @@ source_df = source_df.withColumn(
     "reading_time",
     to_timestamp("reading_time")
 )
+
+# Detect duplicate business keys
+
+key_window = Window.partitionBy(
+    "meter_id",
+    "reading_time"
+)
+
+checked_df = source_df.withColumn(
+    "key_count",
+    count("*").over(key_window)
+)
+
+duplicate_records = checked_df.filter(
+    col("key_count") > 1
+)
+
+unique_records = checked_df.filter(
+    col("key_count") == 1
+)
+
+duplicate_records.show(truncate=False)
+unique_records.show(truncate=False)
 
 # 3. Inspect source duplicates
 source_df.groupBy(
