@@ -39,7 +39,10 @@ target_table = "water_meter_merge_duplicate_demo"
 # 2. Create source data with duplicate business keys
 source_data = [
     ("M001", "2026-10-01 09:00:00", 130.0, "ACTIVE"),
-    ("M001", "2026-10-01 09:00:00", 132.0, "ACTIVE")
+    ("M001", "2026-10-01 09:00:00", 132.0, "ACTIVE"),
+    ("M002", "2026-10-01 10:00:00", 80.0, "ACTIVE"),
+    ("M003", "2026-10-01 11:00:00", 95.0, "ACTIVE"),
+    ("M003", "2026-10-01 11:00:00", 95.0, "ACTIVE")
 ]
 
 source_df = spark.createDataFrame(source_data, columns)
@@ -55,7 +58,51 @@ key_window = Window.partitionBy(
     "meter_id",
     "reading_time"
 )
+# Remove identical full-row duplicates
+distinct_source_df = source_df.dropDuplicates([
+    "meter_id",
+    "reading_time",
+    "consumption_litres",
+    "status"
+])
 
+# Count distinct payloads for each business key
+key_summary_df = (
+    distinct_source_df
+    .groupBy("meter_id", "reading_time")
+    .count()
+)
+
+# Identify conflicting business keys
+conflicting_keys_df = (
+    key_summary_df
+    .filter(col("count") > 1)
+    .select("meter_id", "reading_time")
+)
+
+# Quarantine all records belonging to conflicting keys
+quarantine_df = source_df.join(
+    conflicting_keys_df,
+    on=["meter_id", "reading_time"],
+    how="left_semi"
+)
+
+# Exclude conflicting keys from the merge source
+merge_candidates_df = source_df.join(
+    conflicting_keys_df,
+    on=["meter_id", "reading_time"],
+    how="left_anti"
+)
+
+# Collapse identical records safely
+merge_source_df = merge_candidates_df.dropDuplicates([
+    "meter_id",
+    "reading_time"
+])
+
+# Display results
+quarantine_df.show(truncate=False)
+merge_source_df.show(truncate=False)
 checked_df = source_df.withColumn(
     "key_count",
     count("*").over(key_window)
